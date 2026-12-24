@@ -50,6 +50,7 @@ Or run from source:
 # with Godot 4.7+ on your PATH
 git clone https://github.com/gnubyte/halvel-worlds.git
 cd halvel-worlds
+godot --headless --path . --editor --quit   # first run: rebuild the script-class cache
 godot --path .
 ```
 
