@@ -1415,9 +1415,6 @@ func _process(delta: float) -> void:
 	if OS.get_environment("HVMOUSE") != "" and Engine.get_process_frames() % 30 == 0:
 		var mp: Vector2 = get_viewport().get_mouse_position()
 		print("HVDBG mouse viewport=", mp, " screen=", DisplayServer.mouse_get_position(), " state=", state)
-	if state == "title" and Input.is_action_just_pressed("interact"):
-		_start_game()
-		return
 	if Input.is_action_just_pressed("menu_toggle"):
 		if state == "play":
 			state = "menu"
@@ -1433,13 +1430,25 @@ func _process(delta: float) -> void:
 			if world != null:
 				world.enabled = true
 	if state == "play":
-		if Input.is_action_just_pressed("interact"):
-			_try_interact()
 		# roadside random events (v1.1)
 		roadside_cd -= delta
 		if roadside_cd <= 0.0 and world != null and world.enabled:
 			roadside_cd = 45.0
 			_try_roadside_event()
+
+func _unhandled_input(event: InputEvent) -> void:
+	# Interact is handled here (never polled in _process): the "just pressed"
+	# flag stays true for the whole frame, which re-opened a dialog on the very
+	# same key press that closed it. The dialogue marks the event handled before
+	# closing, so it can never fall through to _try_interact() again.
+	if not event.is_action_pressed("interact"):
+		return
+	if state == "title":
+		get_viewport().set_input_as_handled()
+		_start_game()
+	elif state == "play":
+		get_viewport().set_input_as_handled()
+		_try_interact()
 
 func _try_interact() -> void:
 	if state != "play" or world == null:
@@ -1514,6 +1523,49 @@ func _test_driver() -> void:
 	await _wait(0.2)
 	_test_fail(state == "play", "dialogue closes back to play")
 	_test_fail(not dlg.visible, "dialog box hidden after it closes")
+	# regression: the key press that dismisses the last line must not re-open the
+	# dialog (interact is handled in _unhandled_input, never polled in _process)
+	world.player.position = Vector2(17 * 16 + 8, 10 * 16 + 8 + 20)
+	await _wait(0.2)
+	var kd := 0
+	for i in 26:
+		var kev := InputEventKey.new()
+		kev.physical_keycode = KEY_SPACE
+		kev.pressed = i % 2 == 0
+		Input.parse_input_event(kev)
+		Input.flush_buffered_events()
+		await _wait(0.08)
+		if state == "play" and not dlg.visible:
+			kd = 1
+			break
+	_test_fail(kd == 1 and state == "play" and not dlg.visible, "space closes exhausted dialog without looping")
+	# one extra tap after closing re-opens the conversation once (expected) then closes again
+	var kev2 := InputEventKey.new()
+	kev2.physical_keycode = KEY_SPACE
+	kev2.pressed = true
+	Input.parse_input_event(kev2)
+	Input.flush_buffered_events()
+	await _wait(0.15)
+	_test_fail(state == "dialog" and dlg.visible, "space after close starts a fresh dialog")
+	var kd2 := 0
+	for i in 26:
+		var kev3 := InputEventKey.new()
+		kev3.physical_keycode = KEY_SPACE
+		kev3.pressed = i % 2 == 0
+		Input.parse_input_event(kev3)
+		Input.flush_buffered_events()
+		await _wait(0.08)
+		if state == "play" and not dlg.visible:
+			kd2 = 1
+			break
+	_test_fail(kd2 == 1 and not dlg.visible, "second dialog closes without looping")
+	# regression: houses are solid — walking up into the top-left house stops below it
+	world.player.position = Vector2(8 * 16 + 8, 4 * 16 + 8)
+	Input.action_press("mv_up")
+	await _wait(1.0)
+	Input.action_release("mv_up")
+	_test_fail(world.player.position.y > 3 * 16 + 8, "house blocks movement from below")
+	_test_fail(not world._can_stand(Vector2(8 * 16 + 8, 2 * 16 + 8)), "house tile is not walkable")
 	# gold from quest
 	_test_fail(hero.gold >= 20, "quest gold granted")
 	# roadside event (forced): a rainstorm pays gold and opens a dialog that closes cleanly

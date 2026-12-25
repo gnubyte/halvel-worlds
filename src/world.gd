@@ -141,17 +141,34 @@ func build(id: String, hero_pos: Vector2) -> void:
 				while x < r.length() and r[x] == "H":
 					x += 1
 				var w: int = x - x0
+				# A house is a rectangle of H tiles spanning several rows. Draw ONE
+				# sprite per house, covering the whole run, so its drawn body ends
+				# exactly where the solid H tiles end (no sprite overhang onto the
+				# walkable row below — that is what made houses look walk-through).
+				if y > 0 and GDATA.tile_at(area, x0, y - 1) == "H":
+					continue   # already drawn as part of the house above
+				var h := 1
+				while y + h < rows.size():
+					var r2: String = rows[y + h]
+					var full := true
+					for cx in range(x0, x):
+						if cx >= r2.length() or r2[cx] != "H":
+							full = false
+							break
+					if not full:
+						break
+					h += 1
 				var sp := Sprite2D.new()
 				sp.texture = house_t
-				sp.scale = Vector2(float(w) * TS / 48.0, 1.0)
 				sp.centered = false
-				sp.position = Vector2(x0 * TS, y * TS - 16)
-				sp.offset = Vector2(0, 0)
-				# y-sort anchor at bottom of the house
-				sp.position.y = (y + 1) * TS + 14
+				var tex_h: float = float(house_t.get_height())
+				# 16px roof overhang above the first H row, then h rows of body
+				sp.scale = Vector2(float(w) * TS / 48.0, (float(h) * TS + 16.0) / tex_h)
+				# y-sort anchor at the bottom of the house (so the hero passes in
+				# front when walking below it, and behind the roof when above)
+				sp.position = Vector2(x0 * TS, (y + h) * TS)
+				sp.offset = Vector2(0, -tex_h)
 				ysort.add_child(sp)
-				# re-anchor: ysort uses node position; keep top-left math via offset
-				sp.offset = Vector2(0, -((y + 1) * TS + 14 - (y * TS - 16)))
 				continue
 			var sp2 := Sprite2D.new()
 			sp2.centered = false

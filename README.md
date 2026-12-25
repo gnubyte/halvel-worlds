@@ -73,7 +73,7 @@ The project window is 640×360 (crisp-pixel `canvas_items` scaling) — it scale
 
 ### Headless self-test
 
-The repo ships with an end-to-end smoke test that plays the game by itself — accepts quests, fights through both mini-bosses and the final boss, casts spells, applies statuses, digs up a cache, triggers an event, saves, reloads, and asserts 62 checks:
+The repo ships with an end-to-end smoke test that plays the game by itself — accepts quests, fights through both mini-bosses and the final boss, casts spells, applies statuses, digs up a cache, triggers an event, saves, reloads, and asserts 67 checks:
 
 ```sh
 godot --headless --path . -- --hv-test   # prints: === HV selftest OK ===
