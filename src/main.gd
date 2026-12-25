@@ -1465,7 +1465,8 @@ func _fight_auto(max_rounds: int) -> bool:
 		else:
 			await _wait(0.1)
 	# boss battle exhausted rounds but still alive? extend rather than flee
-	if state == "battle" and battle != null and is_instance_valid(battle) and battle.enemy.get("final", false):
+	var boss_fight: bool = battle != null and is_instance_valid(battle) and (battle.enemy.get("final", false) or battle.enemy.get("miniboss", "") != "")
+	if state == "battle" and boss_fight:
 		var ext := 0
 		while state == "battle" and ext < 120 and hero.hp > 0:
 			ext += 1
@@ -1484,7 +1485,7 @@ func _fight_auto(max_rounds: int) -> bool:
 	if state != "battle":
 		return true
 	# boss fight still raging? keep attacking until it resolves (or hero dies)
-	if battle != null and is_instance_valid(battle) and battle.enemy.get("final", false):
+	if battle != null and is_instance_valid(battle) and (battle.enemy.get("final", false) or battle.enemy.get("miniboss", "") != ""):
 		var ext := 0
 		while state == "battle" and ext < 300 and hero.hp > 0:
 			ext += 1

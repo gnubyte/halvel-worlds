@@ -42,7 +42,14 @@ A complete, self-contained 2D pixel-art action-RPG built in **Godot 4.7** — ev
 
 ## Run it
 
-**Grab a ready-to-play build** from the [Releases](../../releases) page — no engine install needed.
+**Grab a ready-to-play build** from the [Releases](../../releases) page — no engine install needed:
+
+- `TheLostKingdom_macOS_arm64.zip` — macOS on Apple silicon (arm64, macOS 13+). Unsigned: right-click → Open on first launch.
+- `TheLostKingdom_win64.zip` — Windows 64-bit.
+- `TheLostKingdom_linux.zip` — Linux x86_64 (`chmod +x` first).
+- `TheLostKingdom_web.zip` — unzip and serve the folder (`python3 -m http.server`).
+
+All four are produced by `./build_all.sh` (macOS is exported universal by Godot 4.7, then thinned to arm64 with `lipo`).
 
 Or run from source:
 

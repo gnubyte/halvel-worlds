@@ -352,4 +352,7 @@ static func tile_at(a: Dictionary, tx: int, ty: int) -> String:
 
 static func solid(a: Dictionary, tx: int, ty: int) -> bool:
 	var t := tile_at(a, tx, ty)
-	return t in ["G", "W", "T", "N", "U", "c", "w", "B", "E", "F", "x"]
+	# obstacles only: trees, house bodies, fountain, cave/castle walls.
+	# ground (G grass, g flowers, P path, C cave floor, s stone, S snow, I ice, U
+	# mountain floor, k/m/r small decals) is walkable.
+	return t in ["T", "N", "H", "F", "c", "w", "B", "E", "x", "W"]

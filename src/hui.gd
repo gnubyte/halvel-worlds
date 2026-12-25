@@ -184,14 +184,15 @@ class Dialogue extends Control:
 	func _on_shop() -> void:
 		shop_requested.emit()
 
-	func unhandled_input(event: InputEvent) -> void:
+	func _unhandled_input(event: InputEvent) -> void:
 		if done:
 			return
 		if event.is_action_pressed("interact") or (event is InputEventMouseButton and event.pressed):
+			get_viewport().set_input_as_handled()
 			advance()
 
 	func _gui_input(event: InputEvent) -> void:
-		unhandled_input(event)
+		_unhandled_input(event)
 
 static func toast(text: String, col: Color = GOLD) -> Label:
 	var l := label(text, 12, col)
