@@ -60,7 +60,7 @@ static func outlined(rows: Array) -> ImageTexture:
 			var ch := r[x]
 			if ch == '.':
 				continue
-			im.set_pixel(x, y, PAL[_hex(ch)])
+			im.set_pixel(x, y, PAL[_hex(ch) % PAL.size()])
 	# outline pass
 	var out := Image.create(w, h, false, Image.FORMAT_RGBA8)
 	for y in h:
@@ -590,7 +590,9 @@ static func human(tunic: int, hair_c: int, skin: int = 2, hat: int = -1) -> Dict
 	return {"down": down, "up": up, "side": side}
 
 static func _sub(rows: Array, m: Dictionary) -> Array:
-	var hexd := "0123456789abcdef"
+	# Palette indices 0..31 as single chars: '0'-'9' = 0..9, 'a'-'v' = 10..31
+	# (_hex() maps a-z back to 10..35, so indices up to 31 round-trip).
+	var hexd := "0123456789abcdefghijklmnopqrstuv"
 	var out: Array = []
 	for r in rows:
 		var s := ""
@@ -599,7 +601,7 @@ static func _sub(rows: Array, m: Dictionary) -> Array:
 				s += "."
 			else:
 				var v: int = m.get(ch, 0)
-				s += hexd[v]
+				s += hexd[v % hexd.length()]
 		out.append(s)
 	return out
 
@@ -790,3 +792,74 @@ static func enemy_knight() -> ImageTexture:
 	])
 
 
+
+# ---------------------------------------------------------------- v1.1 additions
+## Iron brazier with a living flame, used in the castle courtyard.
+static func tile_brazier() -> ImageTexture:
+	return outlined([
+		"................",
+		"......LL........",
+		".....LLL........",
+		"....L7LLL.......",
+		"....LL7LL.......",
+		"...L7LLLLL......",
+		"...LLLLL7L......",
+		"....LLLLLL......",
+		"....MMMMMM......",
+		"...MNNNNNNM.....",
+		"...MNMMMMNM.....",
+		"....MNNNNM......",
+		"......MM........",
+		".....MMM........",
+		"....MMMMM.......",
+		"....MNMNM.......",
+	])
+
+## Dig-site crack decal: freshly disturbed soil with a glint.
+static func tile_dig_crack() -> ImageTexture:
+	return outlined([
+		"................",
+		"................",
+		"................",
+		"................",
+		"......ooo.......",
+		".....o888o......",
+		"....o888888o....",
+		"...o88888888o...",
+		"....o888888o....",
+		".....o8888o.....",
+		"......o88o......",
+		".......oo.......",
+		"................",
+		"................",
+		"................",
+		"................",
+	])
+
+## Small status badge: poison droplet / stun star.
+static func status_icon(kind: String) -> ImageTexture:
+	if kind == "stun":
+		return outlined([
+			"....o......",
+			"...o7o.....",
+			"..o777o....",
+			"...o7o.....",
+			"....o......",
+		])
+	return outlined([
+		"....o......",
+		"...oGo.....",
+			"..oGGGo....",
+			"..oGGGo....",
+			"...oGo.....",
+			"....o......",
+	])
+
+## Small 9x9 spark texture used for spell / crit bursts (white so modulate works).
+static func spark_tex() -> ImageTexture:
+	var im := Image.create(5, 5, false, Image.FORMAT_RGBA8)
+	for y in 5:
+		for x in 5:
+			if x == 2 or y == 2 or (x == 1 and y == 1) or (x == 3 and y == 1) or (x == 1 and y == 3) or (x == 3 and y == 3):
+				im.set_pixel(x, y, Color(1, 1, 1, 1))
+	return _texture(im)

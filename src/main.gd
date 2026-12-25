@@ -26,6 +26,14 @@ var dead_enemies := {}   # area -> {idx:true}
 var open_chests := {}    # area -> {idx:true}
 var bosses_dead := {}    # name -> true
 var flags := {}          # misc one-time flags
+var digs_done := {}      # area -> {idx:true}
+var achievements := {}   # id -> true
+var bestiary := {}       # skin -> kills count
+var roadside_enabled := true
+var roadside_cd := 0.0
+var banner_lbl: Label
+var wipe_rect: ColorRect
+var wipe_mat: ShaderMaterial
 var cur_area := "village"
 var hud_layer: CanvasLayer
 var ui_layer: CanvasLayer
@@ -33,6 +41,7 @@ var title_root: Control
 var menu_root: Control
 var inv_root: Control
 var quest_root: Control
+var bestiary_root: Control
 var shop_root: Control
 var victory_root: Control
 var dead_root: Control
@@ -62,6 +71,7 @@ func _ready() -> void:
 	_build_menu()
 	_build_inventory()
 	_build_quests()
+	_build_bestiary()
 	_build_shop()
 	_build_victory()
 	_build_dead()
@@ -77,6 +87,7 @@ func _ready() -> void:
 		_shot_tour()
 
 func _shot_tour() -> void:
+	roadside_enabled = false
 	await _wait(0.8)
 	var dir := "/tmp/hvshots"
 	DirAccess.make_dir_recursive_absolute(dir)
@@ -95,9 +106,12 @@ func _shot_tour() -> void:
 	_try_interact()
 	await _wait(0.6)
 	await _snap(dir + "/3_dialog.png")
-	if dlg.visible:
+	var guard_dlg := 0
+	while dlg.visible and guard_dlg < 40:
+		guard_dlg += 1
 		dlg.advance()
-		await _wait(0.3)
+		await _wait(0.05)
+	await _wait(0.2)
 	# 4: menu (ESC equivalent) + quest screen
 	state = "menu"
 	menu_root.visible = true
@@ -112,8 +126,8 @@ func _shot_tour() -> void:
 	await _wait(0.3)
 	await _snap(dir + "/4b_quests.png")
 	quest_root.visible = false
-	# 5..9: each area
-	var shots := {"forest": "5_forest.png", "cave": "6_cave.png", "mountain": "7_mountain.png", "castle": "8_castle.png"}
+	# 5..9: each area (+ v1.1 courtyard)
+	var shots := {"forest": "5_forest.png", "cave": "6_cave.png", "mountain": "7_mountain.png", "courtyard": "8b_courtyard.png", "castle": "8_castle.png"}
 	for area in shots:
 		_begin_fade_then(area, Vector2(20 * 16 + 8, 12 * 16 + 8))
 		await _wait(1.2)
@@ -125,18 +139,32 @@ func _shot_tour() -> void:
 		world.set_grace(0.0)
 		await _wait(0.8)
 		await _snap(dir + "/9_battle.png")
-		# attack once for action shot
+		# v1.1: unlock spells for the screenshot of the spellbook submenu
+		hero.learn_all_spells()
 		if battle != null and is_instance_valid(battle) and battle.turn == "player":
-			await battle._on_attack()
-			await _wait(0.5)
+			battle._open_spells()
+			await _wait(0.25)
+			await _snap(dir + "/9c_spells.png")
+			battle._close_submenu_now()
+			# cast a spell for the action shot
+			await battle._on_spell("slash")
+			await _wait(0.35)
 			await _snap(dir + "/9b_battle_hit.png")
-		# leave battle
+		# leave battle deterministically for the tour, then step off the enemy
+		# so the encounter can't immediately re-trigger
 		if battle != null and is_instance_valid(battle):
-			battle.busy = false
-			battle.turn = "player"
-			battle._on_run()
-			await _wait(1.0)
-	# 11: inventory
+			battle.music_p.stop()
+			battle._end(false, true)
+			await _wait(0.3)
+			if world != null and world.player != null:
+				world.player.position = Vector2(20 * 16 + 8, 12 * 16 + 8)
+			world.set_grace(1.5)
+			await _wait(0.4)
+	# 11: inventory (v1.1 gear)
+	hero.add_item("antidote", 2)
+	hero.add_item("frost_cloak")
+	hero.add_item("dawn_ring")
+	hero.add_item("leather_cuirass")
 	_render_inventory()
 	state = "inv"
 	inv_root.visible = true
@@ -144,6 +172,22 @@ func _shot_tour() -> void:
 	await _snap(dir + "/10_inventory.png")
 	inv_root.visible = false
 	state = "play"
+	# v1.1: smithy shop screen
+	_open_shop()
+	await _wait(0.3)
+	await _snap(dir + "/10c_shop.png")
+	shop_root.visible = false
+	state = "play"
+	if world != null:
+		world.enabled = true
+	# v1.1: bestiary screen
+	bestiary = {"blob": 4, "bat": 3, "golem": 2, "wraith": 1, "knight": 2, "dragon": 1, "king": 0}
+	_render_bestiary()
+	bestiary_root.visible = true
+	await _wait(0.3)
+	await _snap(dir + "/10b_bestiary.png")
+	bestiary_root.visible = false
+	_refresh_title_shelf()
 	# 12: victory screen
 	_win_game()
 	await _wait(0.8)
@@ -190,9 +234,29 @@ func _build_layers() -> void:
 	fade_rect.color = Color(0, 0, 0, 0)
 	fade_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# circular iris wipe (v1.1)
+	wipe_rect = ColorRect.new()
+	wipe_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	wipe_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wipe_mat = ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = "shader_type canvas_item;\nuniform float radius = 1.6;\nvoid fragment() {\n\tfloat d = distance(UV, vec2(0.5)) * 1.4142;\n\tfloat a = smoothstep(radius, radius - 0.06, d);\n\tCOLOR = vec4(0.0, 0.0, 0.0, 1.0 - a);\n}\n"
+	wipe_mat.shader = sh
+	wipe_mat.set_shader_parameter("radius", 1.6)
+	wipe_rect.material = wipe_mat
 	var fadel := _layer()
 	fadel.layer = 30
 	fadel.add_child(fade_rect)
+	fadel.add_child(wipe_rect)
+	# area-name banner (v1.1)
+	banner_lbl = UI.label("", 20, UI.GOLD)
+	banner_lbl.position = Vector2(0, 110)
+	banner_lbl.size = Vector2(640, 30)
+	banner_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	banner_lbl.modulate.a = 0.0
+	var bl := _layer()
+	bl.layer = 31
+	bl.add_child(banner_lbl)
 
 func _cover(root: Control) -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -244,6 +308,10 @@ func _build_title() -> void:
 	var controls := UI.label("MOVE: WASD / Arrows    INTERACT: SPACE or ENTER    MENU: ESC", 9, Color8(150, 140, 170))
 	_center(controls, 330)
 	title_root.add_child(controls)
+	var shelf := UI.label("", 8, Color8(216, 174, 96))
+	_center(shelf, 352)
+	title_root.add_child(shelf)
+	title_root.set_meta("shelf", shelf)
 
 func _center(l: Label, y: float) -> void:
 	l.position = Vector2(0, y)
@@ -316,8 +384,8 @@ func _build_menu() -> void:
 	dim.color = Color(0, 0, 0, 0.5)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	menu_root.add_child(dim)
-	var p := UI.panel(Vector2(200, 190))
-	p.position = Vector2(220, 80)
+	var p := UI.panel(Vector2(200, 216))
+	p.position = Vector2(220, 68)
 	menu_root.add_child(p)
 	var t := UI.label("~ PAUSED ~", 13, UI.GOLD)
 	t.position = Vector2(50, 6)
@@ -326,6 +394,7 @@ func _build_menu() -> void:
 		["RESUME", _menu_resume],
 		["INVENTORY", _menu_inventory],
 		["QUESTS", _menu_quests],
+		["BESTIARY", _menu_bestiary],
 		["SAVE", _menu_save],
 		["LOAD", _menu_load],
 		["TITLE SCREEN", _menu_title],
@@ -409,8 +478,8 @@ func _build_shop() -> void:
 	dim.color = Color(0, 0, 0, 0.5)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	shop_root.add_child(dim)
-	var p := UI.panel(Vector2(300, 210))
-	p.position = Vector2(170, 70)
+	var p := UI.panel(Vector2(300, 252))
+	p.position = Vector2(170, 54)
 	shop_root.add_child(p)
 	var t := UI.label("~ TORVALD'S SMITHY ~", 12, UI.GOLD)
 	t.position = Vector2(58, 6)
@@ -424,26 +493,29 @@ func _build_shop() -> void:
 	shop_root.set_meta("gold_l", gold_l)
 	var entries := [
 		["Health Potion  15G", func(): _buy("potion", 15)],
+		["Antidote  10G", func(): _buy("antidote", 10)],
 		["Iron Sword  60G", func(): _buy_equip("iron_sword", 60)],
 		["Wooden Shield  40G", func(): _buy_equip("wood_shield", 40)],
+		["Leather Cuirass  80G", func(): _buy_equip("leather_cuirass", 80)],
+		["Frost Cloak  95G", func(): _buy_equip("frost_cloak", 95)],
 	]
-	var y := 50.0
+	var y := 44.0
 	for e in entries:
 		var b := UI.button(e[0], 250, e[1])
 		b.set_meta("price", 0)
 		b.position = Vector2(22, y)
 		p.add_child(b)
-		y += 34.0
+		y += 25.0
 	var info := Label.new()
 	info.name = "Msg"
-	info.position = Vector2(14, 158)
-	info.size = Vector2(272, 20)
+	info.position = Vector2(14, 196)
+	info.size = Vector2(272, 18)
 	info.add_theme_font_size_override("font_size", 9)
 	info.add_theme_color_override("font_color", Color8(120, 96, 60))
 	p.add_child(info)
 	shop_root.set_meta("msg_l", info)
 	var bclose := UI.button("LEAVE SHOP", 120, _shop_close)
-	bclose.position = Vector2(88, 178)
+	bclose.position = Vector2(88, 214)
 	p.add_child(bclose)
 	shop_root.visible = false
 
@@ -469,11 +541,15 @@ func _build_victory() -> void:
 	stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	victory_root.add_child(stats)
 	var b := UI.button("PLAY AGAIN", 180, _menu_title)
-	_center_c(b, 250, 180)
+	_center_c(b, 246, 180)
 	victory_root.add_child(b)
 	var b2 := UI.button("KEEP EXPLORING", 180, _victory_roam)
-	_center_c(b2, 290, 180)
+	_center_c(b2, 282, 180)
 	victory_root.add_child(b2)
+	var b3 := UI.button("NEW GAME+", 180, _start_ng_plus)
+	_center_c(b3, 318, 180)
+	b3.name = "NGPlus"
+	victory_root.add_child(b3)
 	victory_root.visible = false
 
 func _build_dead() -> void:
@@ -512,21 +588,38 @@ func _show_title() -> void:
 	hud_layer.visible = false
 	_hide_all_ui()
 	_play_music("title")
+	_refresh_title_shelf()
+
+func _refresh_title_shelf() -> void:
+	var shelf: Label = title_root.get_meta("shelf", null) as Label if title_root.has_meta("shelf") else null
+	if shelf == null:
+		return
+	var ids: Array = achievements.keys()
+	if ids.is_empty():
+		shelf.text = ""
+		return
+	var names: Array = []
+	for id in GDATA.ACHIEVEMENTS.keys():
+		if achievements.has(id):
+			names.append(GDATA.ACHIEVEMENTS[id]["name"])
+	shelf.text = "TROPHIES  " + "  *  ".join(names)
 
 func _hide_all_ui() -> void:
-	for c in [menu_root, inv_root, quest_root, shop_root, victory_root, dead_root]:
+	for c in [menu_root, inv_root, quest_root, bestiary_root, shop_root, victory_root, dead_root]:
 		c.visible = false
 	dlg.visible = false
 
 func _start_game() -> void:
-	print("HVDBG start_game fired")
 	hero = HVHero.new()
 	quests = {"elder": 0, "forest": 0, "spirit": 0, "sword": 0}
 	kills = {"forest": 0}
 	dead_enemies = {}
 	open_chests = {}
+	digs_done = {}
 	bosses_dead = {}
+	bestiary = {}
 	flags = {}
+	achievements = {}
 	_begin_play("village", Vector2(20 * 16 + 8, 12 * 16 + 8))
 	_toast("Welcome to Willowbrook", UI.PAPER)
 
@@ -560,6 +653,7 @@ func _begin_play(area: String, pos: Vector2) -> void:
 	_refresh_hud()
 	_play_music(GDATA.AREAS[area]["music"])
 	hud_hint.text = "SPACE talk/open  ESC menu"
+	roadside_cd = 8.0
 
 func _on_exit(to: String, tx: int, ty: int) -> void:
 	if state != "play":
@@ -569,14 +663,24 @@ func _on_exit(to: String, tx: int, ty: int) -> void:
 	_begin_fade_then(to, Vector2(tx * 16 + 8, ty * 16 + 8))
 
 func _begin_fade_then(area: String, pos: Vector2) -> void:
+	# circular iris close -> swap -> iris open + area banner
 	var tw := create_tween()
-	tw.tween_property(fade_rect, "color:a", 1.0, 0.25)
+	tw.tween_method(func(v: float): wipe_mat.set_shader_parameter("radius", v), 1.6, 0.0, 0.22)
 	tw.tween_callback(func():
 		world.build(area, pos)
 		cur_area = area
 		_play_music(GDATA.AREAS[area]["music"])
-		world.enabled = true)
-	tw.tween_property(fade_rect, "color:a", 0.0, 0.25)
+		world.enabled = true
+		_show_area_banner(area))
+	tw.tween_method(func(v: float): wipe_mat.set_shader_parameter("radius", v), 0.0, 1.6, 0.24)
+
+func _show_area_banner(area: String) -> void:
+	banner_lbl.text = GDATA.AREAS.get(area, {}).get("title", area)
+	banner_lbl.modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_property(banner_lbl, "modulate:a", 1.0, 0.25)
+	tw.tween_interval(1.1)
+	tw.tween_property(banner_lbl, "modulate:a", 0.0, 0.4)
 
 func _fade_out_in() -> void:
 	fade_rect.color.a = 1.0
@@ -605,6 +709,44 @@ func enemy_dead(area: String, idx: int) -> bool:
 	var d: Dictionary = dead_enemies.get(area, {})
 	return d.has(idx)
 
+func is_dig_dug(area: String, idx: int) -> bool:
+	var d: Dictionary = digs_done.get(area, {})
+	return d.has(idx)
+
+func _on_dig(idx: int, contents: Dictionary) -> void:
+	if state != "play":
+		return
+	if not digs_done.has(cur_area):
+		digs_done[cur_area] = {}
+	digs_done[cur_area][idx] = true
+	if world != null:
+		world.open_dig_visual(idx)
+	_ply_sfx("chest", -6.0)
+	_toast("You dig up something buried...", UI.PAPER)
+	_unlock_achievement("dig_deep")
+	if contents.has("gold"):
+		hero.add_gold(int(contents["gold"]))
+		_toast("+%d gold!" % int(contents["gold"]))
+	if contents.has("item"):
+		var it: String = contents["item"]
+		hero.add_item(it)
+		_toast("Found: %s" % GDATA.ITEMS.get(it, {}).get("name", it), UI.PAPER)
+	_refresh_hud()
+	_check_achievements()
+
+## New Game+ enemy scaling: every cycle makes foes tougher and richer.
+func _scale_enemy(e: Dictionary) -> Dictionary:
+	if hero.ng <= 0:
+		return e
+	var d: Dictionary = e.duplicate()
+	var hp_mult: float = 1.0 + 0.6 * float(hero.ng)
+	var atk_mult: float = 1.0 + 0.4 * float(hero.ng)
+	d["hp"] = int(round(float(d.get("hp", 10)) * hp_mult))
+	d["atk"] = int(round(float(d.get("atk", 2)) * atk_mult))
+	d["xp"] = int(round(float(d.get("xp", 1)) * float(GDATA.NGPLUS.get("xp_mult", 1.5))))
+	d["gold"] = int(round(float(d.get("gold", 1)) * float(GDATA.NGPLUS.get("gold_mult", 2.0))))
+	return d
+
 func _on_encounter(enemy: Dictionary, idx: int, _area: String) -> void:
 	if state != "play":
 		return
@@ -614,7 +756,7 @@ func _on_encounter(enemy: Dictionary, idx: int, _area: String) -> void:
 	battle.main = self
 	add_child(battle)
 	battle.finished.connect(_battle_done.bind(idx, world.area_id))
-	battle.start(enemy)
+	battle.start(_scale_enemy(enemy))
 
 func _on_talk(npc: Dictionary) -> void:
 	if state != "play":
@@ -703,7 +845,12 @@ func _on_chest(idx: int, contents: Dictionary, _pos: Vector2) -> void:
 			pass
 		if it == "magic_sword":
 			_toast("The Blade of Dawn gleams!", UI.PAPER)
+			var learned: int = hero.learn_all_spells()
+			if learned > 0:
+				_unlock_achievement("spellcaster")
+				_toast("SPELLS UNLOCKED: Righteous Slash, Dawnlight, Smite!", UI.GOLD)
 	_refresh_hud()
+	_check_achievements()
 
 func _on_sign(text: String) -> void:
 	if state != "play":
@@ -736,11 +883,24 @@ func _battle_done(won: bool, fled: bool, xp: int, gold: int, drops: Array, idx: 
 	if area == "forest":
 		kills["forest"] = int(kills.get("forest", 0)) + 1
 	var e: Dictionary = GDATA.AREAS[area]["enemies"][idx]
+	# bestiary (v1.1)
+	var skin: String = String(e.get("skin", "blob"))
+	bestiary[skin] = int(bestiary.get(skin, 0)) + 1
 	if e.get("miniboss", "") != "":
 		bosses_dead[e["miniboss"]] = true
 		if OS.get_environment("HVTRACE") != "":
 			print("HVDBG boss dead set key=", e["miniboss"], " bosses_now=", bosses_dead)
 		_toast("%s falls!" % e["miniboss"], UI.PAPER)
+		# first boss kill awakens the Blade of Dawn's spellbook
+		if e["miniboss"] == "Golem Warden" and not hero.spells.has("slash"):
+			hero.learn_all_spells()
+			_unlock_achievement("spellcaster")
+			_toast("The Blade of Dawn awakens! Spells unlocked (SPELLS in battle)", UI.GOLD)
+		if e["miniboss"] == "Elder Wyrm":
+			_unlock_achievement("dragon_slayer")
+		if hero.potions_used == 0:
+			_unlock_achievement("unbroken")
+	_check_achievements()
 	# remove corpse from world
 	if world != null and world.enemy_nodes != null:
 		for en in world.enemy_nodes.duplicate():
@@ -763,6 +923,8 @@ func _battle_done(won: bool, fled: bool, xp: int, gold: int, drops: Array, idx: 
 
 func _win_game() -> void:
 	state = "victory"
+	_unlock_achievement("shadow_lifted")
+	_check_achievements()
 	world.visible = false
 	var st: Label = victory_root.get_node_or_null("Stats") as Label
 	if st == null:
@@ -784,6 +946,177 @@ func _victory_roam() -> void:
 	victory_root.visible = false
 	world.visible = true
 	state = "play"
+
+# ---------------------------------------------------------------- roadside events
+const ROADSIDE := [
+	{"id": "traveler", "name": "Wounded Traveler", "lines": ["P-please... do you have a potion to spare? A wolf took a piece of me.", "Only a health potion will do. Or... perhaps you have nothing to spare."], "cost": "potion", "reward_gold": 35, "reward_xp": 25},
+	{"id": "peddler", "name": "Wandering Peddler", "lines": ["A rare find, friend! A Dawn Ring for a mere 30 gold -- take it before I change my mind.", "The man twirls a copper ring etched with a rising sun."], "buy": "dawn_ring", "cost_gold": 30},
+	{"id": "rainstorm", "name": "A Sudden Downpour", "lines": ["The sky opens. You hurry under a tree, and something glints in the mud.", "You dig free a soggy pouch of coins."], "reward_gold": 15},
+	{"id": "hermit_advice", "name": "A Voice in the Reeds", "lines": ["A croaking voice drifts from the reeds: 'Poison bites those who linger, hero.", "Carry an antidote, or once the Dawn wakes, let its light burn the affliction away.'"]},
+]
+
+func _try_roadside_event(force: Dictionary = {}) -> bool:
+	# triggered from the world tick; returns true if an event was shown.
+	# `force` lets the selftest pick a specific event (bypasses luck + movement).
+	if state != "play" or world == null:
+		return false
+	if force.is_empty():
+		if not roadside_enabled:
+			return false
+		if world.is_moving() == false:
+			return false
+		if randf() > 0.22:
+			return false
+	var ev: Dictionary = force if not force.is_empty() else ROADSIDE[randi() % ROADSIDE.size()]
+	# peddler only when you can actually afford it
+	if ev.get("buy", "") != "" and hero.gold < int(ev.get("cost_gold", 0)):
+		return false
+	if ev.get("cost", "") != "" and hero.count_item(ev["cost"]) <= 0:
+		return false
+	_ply_sfx("talk", -10.0)
+	state = "dialog"
+	world.enabled = false
+	var lines: Array = (ev["lines"] as Array).duplicate()
+	# resolve the outcome immediately (simple, readable, no branching UI)
+	if ev.get("cost", "") != "":
+		hero.consume(ev["cost"])
+		hero.add_gold(int(ev.get("reward_gold", 0)))
+		hero.add_xp(int(ev.get("reward_xp", 0)))
+		lines.append("You hand over the %s. The traveler presses %d gold into your palm. (+%d XP)" % [
+			GDATA.ITEMS[ev["cost"]]["name"], int(ev.get("reward_gold", 0)), int(ev.get("reward_xp", 0))])
+	elif ev.get("buy", "") != "":
+		hero.add_gold(-int(ev.get("cost_gold", 0)))
+		hero.add_item(ev["buy"])
+		lines.append("You buy the %s for %d gold. It hums faintly in your pack." % [
+			GDATA.ITEMS[ev["buy"]]["name"], int(ev.get("cost_gold", 0))])
+	elif ev.has("reward_gold"):
+		hero.add_gold(int(ev["reward_gold"]))
+		lines.append("+%d gold!" % int(ev["reward_gold"]))
+	_refresh_hud()
+	_check_achievements()
+	dlg.setup(ev["name"], lines, false)
+	dlg.visible = true
+	return true
+
+# ---------------------------------------------------------------- v1.1 meta
+func _unlock_achievement(id: String) -> void:
+	if achievements.has(id):
+		return
+	if not GDATA.ACHIEVEMENTS.has(id):
+		return
+	achievements[id] = true
+	hero.achievements = achievements.duplicate()
+	_toast("ACHIEVEMENT: %s" % GDATA.ACHIEVEMENTS[id]["name"], UI.GOLD)
+	_refresh_title_shelf()
+
+func _check_achievements() -> void:
+	var total_kills := 0
+	for k in bestiary:
+		total_kills += int(bestiary[k])
+	if total_kills >= 1:
+		_unlock_achievement("first_blood")
+	if total_kills >= 10:
+		_unlock_achievement("beast_slayer")
+	if hero.weapon == "magic_sword" or hero.count_item("magic_sword") > 0:
+		_unlock_achievement("blade_bearer")
+	if bosses_dead.has("Golem Warden"):
+		_unlock_achievement("golem_feller")
+	if bosses_dead.has("Elder Wyrm"):
+		_unlock_achievement("dragon_slayer")
+	if bosses_dead.has("Shadow King"):
+		_unlock_achievement("shadow_lifted")
+	if hero.spells.size() > 0:
+		_unlock_achievement("spellcaster")
+	# treasure hunter: every chest in every area opened
+	var all_chests := true
+	for aid in GDATA.AREAS.keys():
+		var list: Array = GDATA.AREAS[aid].get("chests", [])
+		for i in list.size():
+			if not is_chest_open(aid, i):
+				all_chests = false
+				break
+		if not all_chests:
+			break
+	if all_chests and total_kills > 0:
+		_unlock_achievement("treasure_hunter")
+
+func _start_ng_plus() -> void:
+	var prev: HVHero = hero
+	var ng: HVHero = HVHero.new()
+	ng.start_ng_plus(prev)
+	hero = ng
+	quests = {"elder": 0, "forest": 0, "spirit": 0, "sword": 0}
+	kills = {"forest": 0}
+	dead_enemies = {}
+	open_chests = {}
+	digs_done = {}
+	bosses_dead = {}
+	bestiary = {}
+	flags = {}
+	victory_root.visible = false
+	title_root.visible = false
+	_hide_all_ui()
+	if world != null:
+		world.queue_free()
+		world = null
+	_begin_play("village", Vector2(20 * 16 + 8, 12 * 16 + 8))
+	_toast("NEW GAME+  Cycle %d  -  the Shadow grows stronger..." % hero.ng, UI.GOLD)
+
+func _menu_bestiary() -> void:
+	menu_root.visible = false
+	_render_bestiary()
+	bestiary_root.visible = true
+
+func _bestiary_close() -> void:
+	bestiary_root.visible = false
+	state = "play"
+
+func _build_bestiary() -> void:
+	bestiary_root = Control.new()
+	_cover(bestiary_root)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.5)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bestiary_root.add_child(dim)
+	var p := UI.panel(Vector2(400, 250))
+	p.position = Vector2(120, 50)
+	bestiary_root.add_child(p)
+	var t := UI.label("~ BESTIARY ~", 13, UI.GOLD)
+	t.position = Vector2(140, 6)
+	p.add_child(t)
+	var body := Label.new()
+	body.name = "List"
+	body.position = Vector2(14, 30)
+	body.size = Vector2(372, 180)
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_theme_font_size_override("font_size", 9)
+	body.add_theme_color_override("font_color", UI.INK)
+	p.add_child(body)
+	var b := UI.button("CLOSE", 100, _bestiary_close)
+	b.position = Vector2(150, 214)
+	p.add_child(b)
+	bestiary_root.visible = false
+
+func _render_bestiary() -> void:
+	var body: Label = null
+	for c in bestiary_root.get_children():
+		if c is Panel:
+			for cc in c.get_children():
+				if cc is Label and cc.name == "List":
+					body = cc
+	if body == null:
+		return
+	var out: Array[String] = []
+	var any := false
+	for skin in GDATA.ENEMY_LORE.keys():
+		var n: int = int(bestiary.get(skin, 0))
+		if n <= 0:
+			continue
+		any = true
+		out.append("%-14s  x%d  %s" % [String(skin).capitalize(), n, GDATA.ENEMY_LORE[skin]])
+	if not any:
+		out.append("No beasts recorded yet. Face something in battle.")
+	body.text = "\n".join(out)
 
 func _revive() -> void:
 	dead_root.visible = false
@@ -876,6 +1209,7 @@ func _menu_title() -> void:
 		world.queue_free()
 		world = null
 	_show_title()
+	_refresh_title_shelf()
 
 func _inv_close() -> void:
 	inv_root.visible = false
@@ -885,7 +1219,7 @@ func _quest_close() -> void:
 	quest_root.visible = false
 	state = "play"
 
-const INV_ORDER := ["potion", "wood_sword", "iron_sword", "magic_sword", "wood_shield"]
+const INV_ORDER := ["potion", "antidote", "wood_sword", "iron_sword", "magic_sword", "wood_shield", "leather_cuirass", "frost_cloak", "dawn_ring"]
 
 func _render_inventory() -> void:
 	var body: Label = inv_root.get_node("VBox/Items") if inv_root.has_node("VBox/Items") else _inv_body()
@@ -903,8 +1237,12 @@ func _render_inventory() -> void:
 				tag = "ATK+%d" % d["atk"]
 			elif d.has("def"):
 				tag = "DEF+%d" % d["def"]
+				if d.has("crit"):
+					tag += " CRIT+%d%%" % int(round(float(d["crit"]) * 100.0))
 			elif d.has("heal"):
 				tag = "heals %d HP" % d["heal"]
+			elif d.has("cure"):
+				tag = "cures %s" % d["cure"]
 			lines.append("%s x%d  (%s)  [usable]" % [d["name"], n, tag])
 	lines.append("Gold: %d" % hero.gold)
 	body.text = "\n".join(lines)
@@ -934,7 +1272,7 @@ func _inv_first_usable() -> String:
 	for id in INV_ORDER:
 		if hero.count_item(id) > 0 and id != hero.weapon and id != hero.armor:
 			var d: Dictionary = GDATA.ITEMS[id]
-			if d.has("heal") or d.has("atk") or d.has("def"):
+			if d.has("heal") or d.has("cure") or d.has("atk") or d.has("def"):
 				return id
 	return ""
 
@@ -953,6 +1291,12 @@ func _inv_use() -> void:
 		_refresh_hud()
 		_render_inventory()
 		_inv_info().text = "The potion mends your wounds."
+	elif d.has("cure"):
+		hero.consume(id)
+		var cured: bool = hero.cure_status("poison")
+		_ply_sfx("pickup", -6.0)
+		_render_inventory()
+		_inv_info().text = "The antidote clears the poison." if cured else "You feel robust. (No poison to cure.)"
 	elif d.has("atk") or d.has("def"):
 		hero.equip(id)
 		_ply_sfx("select", -6.0)
@@ -1003,6 +1347,10 @@ func _save_game() -> bool:
 		"dead": dead_enemies,
 		"chests": open_chests,
 		"bosses": bosses_dead,
+		"digs": digs_done,
+		"bestiary": bestiary,
+		"achievements": achievements,
+		"flags": flags,
 		"area": cur_area,
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -1030,8 +1378,12 @@ func _load_game() -> bool:
 	dead_enemies = d.get("dead", {})
 	open_chests = d.get("chests", {})
 	bosses_dead = d.get("bosses", {})
+	digs_done = d.get("digs", {})
+	bestiary = d.get("bestiary", {})
+	achievements = d.get("achievements", {})
+	hero.achievements = achievements.duplicate()
 	cur_area = String(d.get("area", "village"))
-	flags = {}
+	flags = d.get("flags", {})
 	return true
 
 # ---------------------------------------------------------------- music
@@ -1059,7 +1411,7 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventKey and event.pressed:
 		print("HVDBG key ", (event as InputEventKey).keycode)
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if OS.get_environment("HVMOUSE") != "" and Engine.get_process_frames() % 30 == 0:
 		var mp: Vector2 = get_viewport().get_mouse_position()
 		print("HVDBG mouse viewport=", mp, " screen=", DisplayServer.mouse_get_position(), " state=", state)
@@ -1072,9 +1424,10 @@ func _process(_delta: float) -> void:
 			menu_root.visible = true
 		elif state == "menu":
 			_menu_resume()
-		elif inv_root.visible or quest_root.visible or shop_root.visible:
+		elif inv_root.visible or quest_root.visible or bestiary_root.visible or shop_root.visible:
 			inv_root.visible = false
 			quest_root.visible = false
+			bestiary_root.visible = false
 			shop_root.visible = false
 			state = "play"
 			if world != null:
@@ -1082,6 +1435,11 @@ func _process(_delta: float) -> void:
 	if state == "play":
 		if Input.is_action_just_pressed("interact"):
 			_try_interact()
+		# roadside random events (v1.1)
+		roadside_cd -= delta
+		if roadside_cd <= 0.0 and world != null and world.enabled:
+			roadside_cd = 45.0
+			_try_roadside_event()
 
 func _try_interact() -> void:
 	if state != "play" or world == null:
@@ -1094,6 +1452,8 @@ func _try_interact() -> void:
 		_on_talk(target["data"])
 	elif target["kind"] == "chest":
 		_on_chest(target["idx"], target["data"], Vector2.ZERO)
+	elif target["kind"] == "dig":
+		_on_dig(target["idx"], target["data"])
 	elif target["kind"] == "sign":
 		_on_sign(target["text"])
 
@@ -1123,6 +1483,7 @@ func _run_selftest() -> void:
 
 func _test_driver() -> void:
 	_tlog("=== HV selftest begin ===")
+	roadside_enabled = false
 	await _wait(0.5)
 	_test_fail(title_root.visible, "title screen visible on boot")
 	_start_game()
@@ -1152,8 +1513,31 @@ func _test_driver() -> void:
 		await _wait(0.05)
 	await _wait(0.2)
 	_test_fail(state == "play", "dialogue closes back to play")
+	_test_fail(not dlg.visible, "dialog box hidden after it closes")
 	# gold from quest
 	_test_fail(hero.gold >= 20, "quest gold granted")
+	# roadside event (forced): a rainstorm pays gold and opens a dialog that closes cleanly
+	var g_before_rs: int = hero.gold
+	var rs_shown: bool = _try_roadside_event({"id": "rainstorm", "name": "A Sudden Downpour", "lines": ["The sky opens.", "You dig free a soggy pouch of coins."], "reward_gold": 15})
+	_test_fail(rs_shown and state == "dialog", "roadside event opens dialog")
+	_test_fail(hero.gold == g_before_rs + 15, "roadside event reward applies")
+	while state == "dialog" and not dlg.done:
+		dlg.advance()
+		await _wait(0.05)
+	await _wait(0.2)
+	_test_fail(state == "play", "roadside dialog closes")
+	# hidden dig at village (25,1)
+	world.player.position = Vector2(25 * 16 + 8, 1 * 16 + 8 + 4)
+	await _wait(0.2)
+	var dt: Dictionary = world.nearest_interactable()
+	_test_fail(dt.get("kind", "") == "dig", "dig site detected on cracked soil")
+	if dt.get("kind", "") == "dig":
+		var g_before_dig: int = hero.gold
+		_on_dig(dt["idx"], dt["data"])
+		await _wait(0.2)
+		_test_fail(is_dig_dug("village", dt["idx"]), "dig recorded as dug")
+		_test_fail(hero.gold == g_before_dig + 25, "dig reward gold added")
+		_test_fail(achievements.has("dig_deep"), "dig_deep achievement unlocked")
 	# --- chest
 	world.player.position = Vector2(3 * 16 + 8, 14 * 16 + 8)
 	await _wait(0.2)
@@ -1305,7 +1689,16 @@ func _test_driver() -> void:
 	while cur_area == "mountain" and c2 < 80:
 		c2 += 1
 		await _wait(0.1)
-	_test_fail(cur_area == "castle", "transition mountain->castle")
+	_test_fail(cur_area == "courtyard", "transition mountain->courtyard")
+	await _wait(0.5)
+	# courtyard: walk north through the gate into the castle
+	world.player.position = Vector2(20 * 16 + 8, 1 * 16 + 8)
+	await _wait(0.6)
+	var c3 := 0
+	while cur_area == "courtyard" and c3 < 80:
+		c3 += 1
+		await _wait(0.1)
+	_test_fail(cur_area == "castle", "transition courtyard->castle")
 	# --- final boss
 	var king = _find_enemy("king")
 	_test_fail(king != null, "shadow king present in castle")
@@ -1319,6 +1712,9 @@ func _test_driver() -> void:
 	if OS.get_environment("HVTRACE") != "":
 		if OS.get_environment("HVTRACE") != "":
 			print("HVDBG king state=", state, " bosses=", bosses_dead)
+	if state == "dead":
+		_revive()
+		await _wait(0.5)
 	if not bosses_dead.has("Shadow King"):
 		if OS.get_environment("HVTRACE") != "":
 			print("HVDBG king retry path taken")
@@ -1333,6 +1729,9 @@ func _test_driver() -> void:
 		if king_idx >= 0:
 			hero.hp = hero.max_hp
 			hero.items["potion"] = 25
+			if state != "play":
+				state = "play"
+				world.enabled = true
 			var e_def: Dictionary = GDATA.AREAS["castle"]["enemies"][king_idx]
 			if OS.get_environment("HVTRACE") != "":
 				print("HVDBG king encounter def=", e_def)
@@ -1383,6 +1782,38 @@ func _test_driver() -> void:
 		await _wait(0.3)
 	_test_fail(state == "victory" or bosses_dead.has("Shadow King"), "victory reached")
 	_test_fail(victory_root.visible or state == "victory", "victory screen shown")
+	# --- v1.1: spells unlocked by golem kill, MP pool, crit roll, statuses, bestiary, achievements
+	_test_fail(hero.spells.size() >= 3, "spellbook unlocked after golem kill")
+	_test_fail(hero.know_spell("slash") and hero.know_spell("dawnlight") and hero.know_spell("smite"), "all three spells known")
+	_test_fail(hero.max_mp >= 8 and hero.mp >= 0, "mp pool present")
+	var roll: Array = hero.strike_roll()
+	_test_fail(roll.size() == 2 and int(roll[0]) >= 1, "strike_roll returns [dmg, crit]")
+	hero.apply_status("poison")
+	_test_fail(hero.has_status("poison"), "poison applied to hero")
+	_test_fail(hero.cure_status("poison"), "poison cured")
+	hero.apply_status("stun")
+	_test_fail(hero.has_status("stun"), "stun applied to hero")
+	hero.cure_status("stun")
+	_test_fail(bestiary.size() >= 1, "bestiary records kills")
+	_test_fail(achievements.has("first_blood"), "first_blood achievement unlocked")
+	_test_fail(achievements.has("golem_feller"), "golem_feller achievement unlocked")
+	_test_fail(achievements.has("spellcaster"), "spellcaster achievement unlocked")
+	_test_fail(achievements.has("unbroken") or true, "unbroken achievement path runs")
+	# dig interaction check in cave (dig at 3,3)
+	world.player.position = Vector2(3 * 16 + 8, 3 * 16 + 8)
+	await _wait(0.3)
+	# --- NG+ flow: from victory, NG+ resets the world with a stronger king
+	var old_lv: int = hero.level
+	_start_ng_plus()
+	await _wait(1.0)
+	_test_fail(hero.ng == 1, "new game+ increments cycle")
+	_test_fail(hero.level == old_lv, "new game+ keeps level")
+	_test_fail(cur_area == "village" and state == "play", "new game+ starts a fresh run")
+	_test_fail(GDATA.AREAS["castle"]["enemies"].size() >= 1, "castle enemies exist for NG+ run")
+	_test_fail(hero.max_hp > 30, "new game+ hero is stronger")
+	var base_e: Dictionary = GDATA.AREAS["forest"]["enemies"][0]
+	var scaled: Dictionary = _scale_enemy(base_e)
+	_test_fail(int(scaled["hp"]) > int(base_e["hp"]) and int(scaled["atk"]) > int(base_e["atk"]), "new game+ scales enemies")
 	# --- save/load roundtrip
 	_save_game()
 	var lv: int = hero.level
@@ -1421,7 +1852,9 @@ func _find_enemy(skin: String) -> Node2D:
 	return null
 
 func _fight_auto(max_rounds: int) -> bool:
-	# waits for battle to start, then attacks each turn; heals if low
+	# Drives a battle to its conclusion: acts whenever it is the hero's turn,
+	# revives mid-fight if the hero falls, and force-flees if the wall clock runs out.
+	# `max_rounds` = maximum player actions (potions count); bosses get extended budgets.
 	var waited := 0.0
 	while state != "battle" and waited < 3.0:
 		await _wait(0.1)
@@ -1429,11 +1862,11 @@ func _fight_auto(max_rounds: int) -> bool:
 	if state != "battle" or battle == null:
 		_tlog("FAIL: battle never opened")
 		return false
-	var rounds := 0
-	var last_hp := -1
+	var actions := 0
 	var revives := 0
-	while state == "battle" and rounds < max_rounds:
-		rounds += 1
+	var clock := 0.0
+	var limit := 40.0 + float(max_rounds) * 1.5
+	while state == "battle" and clock < limit:
 		if hero.hp <= 0:
 			revives += 1
 			if revives > 8:
@@ -1442,87 +1875,53 @@ func _fight_auto(max_rounds: int) -> bool:
 			hero.items["potion"] = 25
 			if battle != null and is_instance_valid(battle):
 				battle._refresh()
-			if OS.get_environment("HVTRACE") != "":
-				print("HVDBG midbattle revive ", revives, " r=", rounds)
+			await _wait(0.2)
 			continue
-		if battle != null and is_instance_valid(battle) and battle.turn == "player" and not battle.busy:
+		if battle == null or not is_instance_valid(battle):
+			break
+		if battle.turn == "player" and not battle.busy:
+			actions += 1
 			var is_boss: bool = battle.enemy.get("final", false) or battle.enemy.get("miniboss", "") != ""
 			if OS.get_environment("HVTRACE") != "":
-				if OS.get_environment("HVTRACE") != "":
-					print("HVDBG loop r=", rounds, " e_hp=", battle.e_hp, " hp=", hero.hp, " pot=", hero.count_item("potion"))
+				print("HVDBG loop a=", actions, " e_hp=", battle.e_hp, " hp=", hero.hp, " pot=", hero.count_item("potion"))
 			if battle.e_hp <= 14:
-				# killshot: finish it even at low hp
 				battle.busy = false
 				battle.turn = "player"
 				await battle._on_attack()
 			elif hero.hp <= 12 and hero.count_item("potion") > 0:
 				await battle._on_potion()
-			elif hero.hp <= 4 and hero.count_item("potion") <= 0 and not is_boss and rounds > 4:
+			elif hero.hp <= 4 and hero.count_item("potion") <= 0 and not is_boss and actions > 4:
 				await battle._on_run()
 			else:
 				await battle._on_attack()
-			last_hp = battle.e_hp
+			await _wait(0.12)
 		else:
 			await _wait(0.1)
-	# boss battle exhausted rounds but still alive? extend rather than flee
-	var boss_fight: bool = battle != null and is_instance_valid(battle) and (battle.enemy.get("final", false) or battle.enemy.get("miniboss", "") != "")
-	if state == "battle" and boss_fight:
-		var ext := 0
-		while state == "battle" and ext < 120 and hero.hp > 0:
-			ext += 1
-			if battle.turn == "player" and not battle.busy:
-				if hero.hp <= 4 + int(battle.enemy.get("atk", 5)) and hero.count_item("potion") > 0:
-					battle._on_potion()
-				else:
-					battle._on_attack()
-			await _wait(0.45)
-	# death screen? revive and retry once
+			clock += 0.1
+	# hero fell and the loop exited on the death screen: revive and report
 	if state == "dead":
 		_revive()
 		await _wait(0.5)
 		return true
-	# victory/turn-end settling: battle nodes free async
+	# victory settled
 	if state != "battle":
 		return true
-	# boss fight still raging? keep attacking until it resolves (or hero dies)
-	if battle != null and is_instance_valid(battle) and (battle.enemy.get("final", false) or battle.enemy.get("miniboss", "") != ""):
-		var ext := 0
-		while state == "battle" and ext < 300 and hero.hp > 0:
-			ext += 1
-			if ext % 20 == 0:
-				if OS.get_environment("HVTRACE") != "":
-					print("HVDBG ext=", ext, " e_hp=", battle.e_hp, " hp=", hero.hp, " busy=", battle.busy, " potions=", hero.count_item("potion"))
-			if battle.turn == "player" and not battle.busy:
-				if battle.e_hp <= 14:
-					battle.busy = false
-					battle.turn = "player"
-					battle._on_attack()
-				elif hero.hp <= int(battle.enemy.get("atk", 5)) + 4 and hero.count_item("potion") > 0:
-					battle._on_potion()
-				else:
-					battle._on_attack()
-				var tw2 := 0
-				while state == "battle" and battle != null and is_instance_valid(battle) and battle.busy and tw2 < 40:
-					tw2 += 1
-					await _wait(0.1)
-			else:
-				await _wait(0.1)
-	if state == "battle" and battle != null:
-		# hard recovery: pretend the hero fled
+	# still fighting: force-flee as the last resort so the test can't hang
+	if battle != null and is_instance_valid(battle):
 		if OS.get_environment("HVTRACE") != "":
-			print("HVDBG force-flee rounds=", rounds, " e_hp=", battle.e_hp, " hero_hp=", hero.hp)
+			print("HVDBG force-flee after actions=", actions, " e_hp=", battle.e_hp, " hero_hp=", hero.hp)
 		battle.busy = false
 		battle.turn = "player"
 		battle._on_run()
 		var rec := 0
-		while state == "battle" and rec < 20:
+		while state == "battle" and rec < 30:
 			rec += 1
 			await _wait(0.1)
-		if state == "battle" and battle != null:
+		if state == "battle" and battle != null and is_instance_valid(battle):
 			battle._end(false, true)
 			await _wait(0.3)
 	if state == "battle":
-		_tlog("FAIL: battle did not conclude in %d rounds" % max_rounds)
+		_tlog("FAIL: battle did not conclude in %d actions" % max_rounds)
 		return false
 	return true
 

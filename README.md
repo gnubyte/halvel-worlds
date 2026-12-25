@@ -11,11 +11,15 @@ A complete, self-contained 2D pixel-art action-RPG built in **Godot 4.7** — ev
 
 ## Features
 
-- **5 hand-crafted areas** — Willowbrook Village, Whispering Forest, Crystal Caverns (dark + dynamic light), Forgotten Mountains (snow), Shadow Castle (ominous brick depths)
-- **Turn-based combat** — Attack / Focus / Potion / Run, damage flash, screen shake, 8 enemy types, 2 mini-bosses (Golem Warden, Frost Dragon) and the final **Shadow King**
-- **6 NPCs** with quest chains: Elder Rowan, Mira the Hunter, Smith Torvald (shop), Toby, the Watchman, and a forest spirit
+- **6 hand-crafted areas** — Willowbrook Village, Whispering Forest, Crystal Caverns (dark + dynamic light), Forgotten Mountains (snow), Shadow Castle Courtyard (braziers), Shadow Castle (ominous brick depths)
+- **Turn-based combat with a spellbook** — Attack / Spells / Items / Run; MP pool and three Blade-of-Dawn spells (Righteous Slash, Dawnlight, Smite) awakened by the Golem Warden
+- **Crits, statuses & juice** — 8% base crit chance (gear can raise it), poison & stun ailments from bats, wraiths and the Shadow King, damage popups, hit-stop, screen shake, flashes and particle bursts
+- **6 NPCs + roadside events** — Elder Rowan, Mira the Hunter, Smith Torvald (shop), Toby, the Watchman, a forest spirit; plus wandering travellers, peddlers and rainstorms that strike on the road
 - **4 quests** — The Elder's Ask, Beasts of the Glade, A Song for the Forest, The Blade of Dawn — with gold / XP / gear rewards
-- **Progression** — XP levels raise max HP & attack; equipment (Wooden → Iron → Magical Blade, shields) from chests, bosses and the shop
+- **Progression** — XP levels raise max HP, MP & attack; armor & rings (Leather Cuirass, Frost Cloak, Dawn Ring +crit) from chests, dig sites and the shop
+- **Hidden dig sites** — cracked soil hides gold & potions; dig it up with SPACE
+- **Bestiary & achievements** — every defeated enemy gets a lore entry in the pause menu; 10 achievements pop as toasts and collect on a TITLE trophy shelf
+- **New Game+** — after the Shadow King falls, replay with a stronger hero against a tougher world
 - **Persistence** — save / load from the pause menu; CONTINUE on the title screen
 - **Chiptune audio** — a distinct music track per area plus SFX, all synthesized at runtime
 - Retro dialogue boxes with typewriter text, treasure chests, signs, quest log, inventory screen, victory & death screens
@@ -26,7 +30,7 @@ A complete, self-contained 2D pixel-art action-RPG built in **Godot 4.7** — ev
 |---|---|
 | WASD / Arrows | Move |
 | SPACE / ENTER | Interact · advance dialogue · confirm |
-| ESC | Pause menu (Resume · Inventory · Quests · Save · Load · Title) |
+| ESC | Pause menu (Resume · Inventory · Quests · Bestiary · Save · Load · Title) |
 | Mouse | Menu / battle buttons |
 
 ## Screenshots
@@ -36,9 +40,13 @@ A complete, self-contained 2D pixel-art action-RPG built in **Godot 4.7** — ev
 ![Mountain](docs/screenshots/7_mountain.png)
 ![Castle](docs/screenshots/8_castle.png)
 ![Battle hit](docs/screenshots/9b_battle_hit.png)
+![Spellbook](docs/screenshots/9c_spells.png)
 ![Quests](docs/screenshots/4b_quests.png)
 ![Inventory](docs/screenshots/10_inventory.png)
+![Bestiary](docs/screenshots/10b_bestiary.png)
+![Smithy](docs/screenshots/10c_shop.png)
 ![Victory](docs/screenshots/11_victory.png)
+![Courtyard](docs/screenshots/8b_courtyard.png)
 
 ## Run it
 
@@ -65,7 +73,7 @@ The project window is 640×360 (crisp-pixel `canvas_items` scaling) — it scale
 
 ### Headless self-test
 
-The repo ships with an end-to-end smoke test that plays the game by itself — accepts quests, fights through both mini-bosses and the final boss, reaches level 7, saves, reloads, and asserts 34 checks:
+The repo ships with an end-to-end smoke test that plays the game by itself — accepts quests, fights through both mini-bosses and the final boss, casts spells, applies statuses, digs up a cache, triggers an event, saves, reloads, and asserts 62 checks:
 
 ```sh
 godot --headless --path . -- --hv-test   # prints: === HV selftest OK ===

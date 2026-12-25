@@ -111,19 +111,17 @@ class Dialogue extends Control:
 	var shop_btn: Button
 	var done := false
 	var shop := false
+	var _built := false
 
-	func setup(who: String, msgs: Array, with_shop := false) -> void:
-		speaker = who
-		lines = msgs
-		shop = with_shop
-		li = 0
-		chars = 0.0
-		done = false
+	func _build() -> void:
+		if _built:
+			return
+		_built = true
 		set_anchors_preset(Control.PRESET_FULL_RECT)
 		var band := SELF.panel(Vector2(616, 92), false)
 		band.position = Vector2(12, 360 - 92 - 12)
 		add_child(band)
-		nm = SELF.label(who, 11, SELF.GOLD)
+		nm = SELF.label("", 11, SELF.GOLD)
 		nm.position = Vector2(24, 8)
 		band.add_child(nm)
 		lbl = SELF.label("", 11, SELF.INK)
@@ -134,30 +132,41 @@ class Dialogue extends Control:
 		hint = SELF.label("SPACE / ENTER / click to continue", 8, Color8(150, 140, 170))
 		hint.position = Vector2(430, 70)
 		band.add_child(hint)
-		if shop:
-			shop_btn = SELF.button("SHOP", 70, _on_shop)
-			shop_btn.position = Vector2(330, 62)
-			band.add_child(shop_btn)
+		shop_btn = SELF.button("SHOP", 70, _on_shop)
+		shop_btn.position = Vector2(330, 62)
+		shop_btn.visible = false
+		band.add_child(shop_btn)
+
+	func setup(who: String, msgs: Array, with_shop := false) -> void:
+		_build()
+		speaker = who
+		lines = msgs
+		shop = with_shop
+		li = 0
+		chars = 0.0
+		done = false
+		nm.text = who
+		shop_btn.visible = shop
+		hint.visible = true
+		visible = true
 		_fill()
 
 	func _fill() -> void:
 		if li >= lines.size():
 			done = true
-			visible = true
 			return
 		lbl.text = ""
 		chars = 0.0
 
 	func _process(delta: float) -> void:
-		if li < lines.size():
-			var target: String = lines[li]
-			if chars < target.length():
-				chars += delta * 45.0
-				lbl.text = target.substr(0, int(chars))
-			else:
-				lbl.text = target
-		if done and not visible:
-			visible = true
+		if done or li >= lines.size():
+			return
+		var target: String = lines[li]
+		if chars < target.length():
+			chars += delta * 45.0
+			lbl.text = target.substr(0, int(chars))
+		elif lbl.text != target:
+			lbl.text = target
 
 	func advance() -> void:
 		if li < lines.size():
@@ -169,23 +178,25 @@ class Dialogue extends Control:
 			li += 1
 			if li >= lines.size():
 				done = true
-				visible = true
+				visible = false
 				finished.emit()
 			else:
 				_fill()
 		else:
 			done = true
-			visible = true
+			visible = false
 			finished.emit()
 
 	func close() -> void:
+		done = true
+		visible = false
 		finished.emit()
 
 	func _on_shop() -> void:
 		shop_requested.emit()
 
 	func _unhandled_input(event: InputEvent) -> void:
-		if done:
+		if not visible or done:
 			return
 		if event.is_action_pressed("interact") or (event is InputEventMouseButton and event.pressed):
 			get_viewport().set_input_as_handled()

@@ -30,6 +30,7 @@ var npcs: Array = []             # {node, data}
 var ENEMY_TEX := {}             # skin -> ImageTexture
 var enemy_nodes: Array = []      # {node, data, idx, taken:bool}
 var chests: Array = []           # {node,label,data,idx}
+var digs: Array = []             # {node,data,idx,pos}
 var water_phase := 0.0
 var crystal_phase := 0.0
 var facing := Vector2.DOWN
@@ -189,6 +190,8 @@ func build(id: String, hero_pos: Vector2) -> void:
 			crystals.append(sp)
 		elif kind == "r":
 			sp.texture = gfx.tile_rock()
+		elif kind == "b":
+			sp.texture = gfx.tile_brazier()
 		tiles.add_child(sp)
 	# crystal tiles in-map shimmer
 	_collect_char("k", crystals)
@@ -214,6 +217,20 @@ func build(id: String, hero_pos: Vector2) -> void:
 		sp.position = Vector2(s.x * TS + 2, s.y * TS)
 		ysort.add_child(sp)
 		signs.append({"pos": Vector2(s.x * TS + 8, s.y * TS + 8), "text": s["text"], "node": sp})
+	# ---- dig sites (hidden caches)
+	digs.clear()
+	var dig_t: ImageTexture = gfx.tile_dig_crack()
+	for i in area.get("digs", []).size():
+		var d: Dictionary = area["digs"][i]
+		var dug: bool = main != null and main.is_dig_dug(area_id, i)
+		var sp := Sprite2D.new()
+		sp.centered = false
+		sp.position = Vector2(d.x * TS, d.y * TS)
+		sp.texture = dig_t
+		sp.modulate = Color(1, 1, 1, 0.35 if dug else 1.0)
+		sp.visible = not dug
+		tiles.add_child(sp)
+		digs.append({"node": sp, "data": d, "idx": i, "pos": Vector2(d.x * TS + 8, d.y * TS + 8)})
 	# ---- exit pads (visual)
 	for e in area.get("exits", []):
 		var pad := Sprite2D.new()
@@ -323,6 +340,7 @@ func _clear() -> void:
 	npcs.clear()
 	enemy_nodes.clear()
 	chests.clear()
+	digs.clear()
 	crystals.clear()
 	signs.clear()
 	fountain_node = null
@@ -469,6 +487,9 @@ var grace := 0.0
 func set_grace(t: float) -> void:
 	grace = t
 
+func is_moving() -> bool:
+	return moving
+
 # --------------------------------------------------------------- interact
 func nearest_interactable() -> Dictionary:
 	var p := player.position
@@ -492,7 +513,19 @@ func nearest_interactable() -> Dictionary:
 		if d3 < bd:
 			bd = d3
 			best = {"kind": "sign", "text": s["text"]}
+	for dg in digs:
+		if main != null and main.is_dig_dug(area_id, dg["idx"]):
+			continue
+		var d4: float = p.distance_to(dg["pos"])
+		if d4 < bd:
+			bd = d4
+			best = {"kind": "dig", "idx": dg["idx"], "data": dg["data"]}
 	return best
+
+func open_dig_visual(idx: int) -> void:
+	for dg in digs:
+		if dg["idx"] == idx:
+			dg["node"].visible = false
 
 func open_chest_visual(idx: int) -> void:
 	for c in chests:
